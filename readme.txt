@@ -1,0 +1,140 @@
+=== Orboni for Event Tickets ===
+Contributors: orboni
+Tags: crypto, cryptocurrency, usdt, bitcoin, event tickets
+Requires at least: 6.6
+Tested up to: 7.2
+Requires PHP: 7.4
+Stable tag: 1.0.0
+License: GPL-2.0-or-later
+License URI: https://www.gnu.org/licenses/gpl-2.0.html
+
+Sell tickets with Event Tickets for USDT, USDC, BTC, ETH and more, paid straight to your own wallets.
+
+== Description ==
+
+Orboni adds "Crypto (Orboni)" to Tickets Commerce, the checkout of the Event Tickets plugin, beside Stripe and PayPal. The buyer chooses tickets, presses "Pay with crypto" at the checkout, picks a coin on Orboni's payment page and pays from any wallet or exchange. The money goes straight to the wallet addresses you set in your Orboni dashboard; Orboni never receives, holds or forwards it. When the payment is final on the chain, Event Tickets marks the order Completed, the buyer lands on its success page with their tickets, and Event Tickets sends its emails (the tickets, the receipt, yours), once.
+
+It is for Event Tickets 5.26.7 or later and its Tickets Commerce, for tickets on events of The Events Calendar or on any posts and pages Event Tickets sells tickets on.
+
+**What buyers can pay with**
+
+* **USDT** on TRON, Ethereum, BNB Chain, Solana, TON, Polygon, Arbitrum, Optimism and Avalanche
+* **USDC** on Ethereum, Base, Solana, Polygon, Arbitrum, Optimism, Avalanche, BNB Chain and Stellar
+* **DAI** and **PYUSD**
+* **BTC**, **ETH**, **BNB**, **SOL**, **TRX**, **POL**, **AVAX**, **LTC**, **DOGE**, **BCH**, **XRP**, **XLM** and TON's **GRAM**
+
+The payment page offers only the coins you have set a wallet for in the Orboni dashboard.
+
+**How it works**
+
+* The buyer presses "Pay with crypto" at the checkout. Tickets Commerce makes the order from the cart, and the buyer goes to Orboni's payment page, in their language, with the tickets and the total in your Tickets Commerce currency.
+* While the page is open, the order is Pending and its tickets are held for the buyer, as Event Tickets holds them for PayPal (with Tickets Commerce's "Stock Handling" at Pending, its default).
+* The page shows the exact amount in the chosen coin, an address and a QR code, and follows the transfer on the chain.
+* Orboni tells your site with a signed webhook, and the order is marked Completed. The buyer comes back to Tickets Commerce's success page, with the order's tickets and attendees.
+* Without a webhook the plugin still reads the payment back when the buyer returns, and checks again by itself: a few minutes after the payment page opens and after it expires, until a day after it expired (Orboni still completes a payment that arrives that late), and every few hours for up to 14 days while a payment is on its way or held for your review.
+
+**Tickets that sell out while a payment is on its way**
+
+* A payment page that runs out with nothing paid gives its tickets back: the order is Not Completed, as Event Tickets leaves a PayPal payment that did not complete. A payment that still arrives on that page later takes them again, if they are still there.
+* If they were sold to someone else in the meantime, Event Tickets refuses the order: it stays as it is, no tickets are sent, the payment is recorded on the order with a note to send the money back, your site's admin email address gets one email about it, and the buyer is told "Your payment went through, but the tickets you selected are no longer available. Do not pay again: contact the site for a refund.", in the words Event Tickets uses for a Stripe payment that lost its tickets. Once you have sent the money back, mark the order Refunded: it holds no tickets, so none are given back to the event.
+* With "Stock Handling" at Completed, nothing is held while the page is open, and the tickets are taken only once the payment is complete. The checkout refuses tickets that are gone before it opens a payment page, as Event Tickets' Stripe does; a buyer who pays for tickets that sold out meanwhile is told the same as above.
+
+**Built for real payments**
+
+* Underpaid payments, and payments held for your review, keep the order Pending, with a note on the order; one still not complete 14 days after its page ended is no longer checked by itself, and your site's admin email address gets one email about it. A payment whose money left the chain marks the order Reversed, as Event Tickets' PayPal marks a reversed payment. An overpayment completes the order, and a note says how much arrived.
+* A buyer back from a page that ran out, or who left it by its back link, sees the checkout again, saying so, with their cart, and a "Pay with crypto" link that pays the same order again. The same payment page comes back while it has more than five minutes left.
+* A buyer who checks out the same tickets again while their earlier crypto payment for them is on its way, held for your review, or part paid is told so, and no second order is made; the same tickets checked out again by the same buyer while their page is open get that page. Checked out again with other tickets, or with the buyer's email or name corrected, a new order is made, and the earlier order's payment pages with nothing paid on them are closed and its tickets given back.
+* So that nobody can hold an event's tickets with payment pages they never pay, one visitor (by their address) can check out with crypto at most 20 times in ten minutes, the same cart 6 times, and hold at most 3 crypto payment pages open at once. Past that the buyer is asked to wait, or to finish one of their open payments first. The limits can be changed with the `orboni_event_tickets_limits` filter; behind a proxy that does not pass the visitor's address to WordPress, give the plugin that address with the `orboni_event_tickets_visitor_address` filter.
+* The payment page's back link closes the page while nothing is paid on it. A page with a payment confirming, or one that has just run out, is not closed, so a payment sent in time is never held for review.
+* An order cancelled, failed, refunded, trashed or deleted, or whose event or ticket is deleted, has its payment pages that can still be paid closed at Orboni, a page that ran out less than a day ago included: money that still arrives on one is held for your review in the Orboni dashboard. A page with a payment on its way is left open, and a note says so.
+* What happened to each order is in its "Crypto payment (Orboni)" box, on the order's screen (Tickets → Orders → the order).
+* Test keys let you try the whole flow before you take real payments.
+
+Your Tickets Commerce currency can be US dollars, euros, pounds, Swiss francs, złoty, Czech koruna, forints, lei, Danish, Swedish and Norwegian kroner, Icelandic krónur, lira, yen, won, yuan, Hong Kong and Singapore dollars, rupees, rupiah, ringgit, pesos (Philippine and Mexican), baht, shekels, Australian, New Zealand and Canadian dollars, reais, rand, hryvnias, Argentine and Chilean pesos, dirhams, riyals, Taiwan dollars and đồng. Orboni turns the price into dollars at the rate of the day (the European Central Bank's, or the market's for a currency the ECB does not publish), and the buyer pays that in the coin they pick. A payment is worth at least $1.
+
+Documentation: [orboni.com/docs/event-tickets](https://orboni.com/docs/event-tickets).
+
+== Installation ==
+
+1. Install and activate the plugin (Event Tickets 5.26.7 or later must be active).
+2. In Tickets → Settings → Payments → Tickets Commerce, make sure Tickets Commerce is enabled, and check its Currency Code and its Stock Handling.
+3. Sign up at [orboni.com](https://orboni.com), add a project and set the wallet addresses you want to be paid to.
+4. In the Orboni dashboard, under Developers → API keys, copy the secret key. Use a test key (`sk_test_…`) first.
+5. In WordPress, go to Tickets → Settings → Payments → Crypto (Orboni), paste the secret key into Secret Key, and switch on "Enable payment gateway".
+6. In the Orboni dashboard, under Developers → Webhooks, add an endpoint at the webhook address shown on that tab (`https://your-site.example/wp-json/orboni-event-tickets/v1/webhook`) and paste its signing secret (`whsec_…`) into Webhook Signing Secret. Save Changes.
+7. Buy a ticket as a buyer would. Once it works, switch to your live key.
+
+== Frequently Asked Questions ==
+
+= Does Orboni hold my money? =
+
+No. Buyers pay to the wallet addresses you set in your dashboard, and the money is yours from the moment it is on the chain. Orboni watches the chain and tells your site; it never has your keys or your coins.
+
+= Can buyers choose crypto beside Stripe or PayPal? =
+
+Yes. Crypto is offered at Tickets Commerce's checkout beside the other gateways you switched on; Event Tickets shows the first one open and the others under "Additional payment options".
+
+= Do I need The Events Calendar? =
+
+No. Event Tickets sells tickets on events of The Events Calendar, and on posts and pages too; crypto works the same on all of them.
+
+= What about free tickets and RSVPs? =
+
+They cost nothing, so Event Tickets confirms them without a payment gateway, and crypto is not offered for them.
+
+= My tickets are not priced in US dollars. =
+
+Orboni takes 37 currencies, listed above: the payment page shows the total in your Tickets Commerce currency, and the buyer pays its worth at the rate of the day. In a currency outside the list crypto is not offered at checkout, and the gateway's tab says so.
+
+= What happens if a buyer sends too little or too much? =
+
+Too little: the payment page asks for the rest, and the order stays Pending with a note. If the page expires part paid, the order stays Pending for you to settle with the buyer. Too much: the order is completed, and a note says how much arrived in all; send the difference back from your own wallet. Only a payment far above the total (over twice it, and over $50 more) to a Bitcoin-style address is held for your review in the Orboni dashboard first, since it may be someone else's payment; the order stays Pending until you accept it there.
+
+= How do refunds work? =
+
+The money is in your wallet, so you send a refund from there and record it in the Orboni dashboard. Then mark the order Refunded in its Actions box (Tickets → Orders → the order): Event Tickets gives its tickets back to the event (an order that holds none, such as one paid after its tickets sold out, gives none back). A late webhook or a check leaves it so.
+
+= Do buyers need an account? =
+
+No. Buyers check out as guests or signed in, as Event Tickets' "Require users to log in before they purchase tickets" allows.
+
+= Where are the logs? =
+
+What happened to each order is in its "Crypto payment (Orboni)" box, on the order's screen. Requests and webhooks are written to the site's PHP error log (`wp-content/debug.log` with `WP_DEBUG_LOG` on), each line starting "Orboni for Event Tickets:", while the gateway's Debug Log box is ticked; errors are written either way. Keys and signing secrets are never logged.
+
+= What emails does the plugin send? =
+
+None to buyers: Event Tickets sends its own emails (the tickets, the receipt, yours) once the order is Completed. Your site's admin email address gets an email only when a crypto payment needs you: it was paid after its tickets sold out, or it is still not complete 14 days after its page ended. Everything else is in the order's notes.
+
+= Does it work with Event Tickets Plus? =
+
+It is written for Tickets Commerce, which Event Tickets Plus builds on and keeps as its checkout: its orders, attendees and emails are Tickets Commerce's own. Event Tickets Plus's WooCommerce and Easy Digital Downloads providers sell through those stores' own checkouts instead, where this plugin takes no part.
+
+= Can I use one Orboni project for several sites? =
+
+Yes. Each site adds its own webhook endpoint, and each one acts only on its own orders.
+
+== External services ==
+
+This plugin connects to Orboni (https://orboni.com), the payment service it exists for. Without it the plugin does nothing.
+
+* **When a buyer presses "Pay with crypto" at the checkout, or pays an order again from its "Pay with crypto" link**, the plugin sends Orboni the order's total and currency, its tickets' names, the order's number, its events' titles, your site's name, the buyer's email address and language, the addresses to return the buyer to, the order's id and a short hash of your site's address (to tell your sites apart). Orboni uses them to draw the payment page and to send the buyer a receipt.
+* **When the buyer returns, when a webhook arrives, and in scheduled checks after the payment page is opened, for a day after it expires (up to 14 days while a payment is on its way or held for your review), and for two days after it is paid**, the plugin asks Orboni for the payment's status by its session id. When the buyer leaves the payment page by its back link with nothing paid on it, the plugin asks Orboni to close that page; when an order is cancelled, failed, refunded, trashed or deleted, or its event or ticket deleted, or the same buyer checks out other tickets instead, to close its pages that can still be paid. When the same buyer checks out the same tickets again, the plugin first asks Orboni for the status of the earlier order's payment.
+* **Orboni sends your site webhooks** about the payment to `/wp-json/orboni-event-tickets/v1/webhook`, signed with your endpoint's secret.
+* The buyer pays on Orboni's own payment page at `https://orboni.com/pay/…`.
+
+Every request carries your Orboni secret key. Orboni's [Terms of Service](https://orboni.com/page/terms-of-service) and [Privacy Policy](https://orboni.com/page/privacy-policy) apply.
+
+The plugin keeps a cookie, `orboni_event_tickets`, in the buyer's browser for two days after they are sent to the payment page: the numbers of their last five crypto orders and each one's random key, so that the same buyer checking out the same tickets again is sent to the same order, or told that its payment is on its way. With each crypto order it keeps a one-way hash of the buyer's IP address, and counts checkouts by that hash for ten minutes, for the limits above; the address itself is not kept.
+
+== Screenshots ==
+
+1. Tickets Commerce's checkout with "Pay with crypto" beside another payment gateway.
+2. Orboni's payment page: the coin, the amount, the address and its QR code.
+3. The gateway's tab in Tickets → Settings → Payments → Crypto (Orboni).
+4. An order paid with crypto in Tickets → Orders, with its "Crypto payment (Orboni)" box.
+
+== Changelog ==
+
+= 1.0.0 =
+* First release: crypto at Tickets Commerce's checkout beside its other gateways, for guests and signed-in buyers, tickets held while the payment page is open and given back when it runs out unpaid, late payments that take them again while they are there (and refused, with a note and an email to refund, when they sold out), limits on how many payment pages one visitor can hold open, prices in 37 currencies, Event Tickets' own emails once, read-backs without a webhook, paying an order again from its "Pay with crypto" link.
