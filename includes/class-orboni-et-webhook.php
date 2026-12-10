@@ -88,6 +88,8 @@ class Orboni_ET_Webhook
         // database query is printed while WP_DEBUG and wpdb's error display are on).
         ob_start();
         try {
+            // Pages are closed after this answer, never inside it: Orboni waits five seconds.
+            Orboni_ET_Orders::answering();
             [$result] = Orboni_ET_Orders::sync((int) $reference, $id, $type, (string) ($event['id'] ?? ''));
         } finally {
             $printed = (string) ob_get_clean();

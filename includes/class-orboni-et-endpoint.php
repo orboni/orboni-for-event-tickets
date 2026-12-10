@@ -125,6 +125,7 @@ class Orboni_ET_Endpoint
         }));
 
         $order_id = 0;
+        $replaced = [];
         foreach ($earlier as $earlier_id) {
             if (self::same_cart($earlier_id, $cart, $purchaser)) {
                 // The same tickets for the same buyer checked out again: the same order, its open page or a new one.
@@ -138,6 +139,7 @@ class Orboni_ET_Endpoint
                 if ($found !== '') {
                     return self::error($found, 409);
                 }
+                $replaced[] = $earlier_id;
             }
             if (self::open_orders($visitor) >= $limits['open']) {
                 return self::error('open_limit', 429);
@@ -169,6 +171,11 @@ class Orboni_ET_Endpoint
             $code = $page->get_error_code();
 
             return self::error($code, $code === 'no_stock' ? 409 : ($code === 'open_limit' ? 429 : 400), '', $page->get_error_message());
+        }
+        // The new order has its page: the earlier ones are given up, and a payment that still arrives on a page of
+        // theirs left open does not complete them. A checkout refused before it leaves them as they were.
+        foreach ($replaced as $earlier_id) {
+            Orboni_ET_Orders::give_up($earlier_id);
         }
         self::remember($order_id);
 
@@ -289,6 +296,9 @@ class Orboni_ET_Endpoint
         if (Orboni_ET_Orders::refused($order_id)) {
             return 'sold_out';
         }
+        if (Orboni_ET_Orders::gave_up($order_id) && (Orboni_ET_Orders::on_its_way($order_id) || Orboni_ET_Orders::unfinished($order_id))) {
+            return 'given_up';
+        }
         if (Orboni_ET_Orders::unfinished($order_id) || Orboni_ET_Orders::moving($order_id)) {
             return 'moving';
         }
@@ -311,17 +321,19 @@ class Orboni_ET_Endpoint
         }
         $payment = (string) ($session['payment_status'] ?? '');
         if (in_array($payment, ['processing', 'paid', 'held'], true) || ($payment === 'partially_paid' && ($session['status'] ?? '') === 'open')) {
-            // Recorded as it is now: paid, or still on its way.
+            // Recorded as it is now: paid, or still on its way. Another request recording it (busy) is told
+            // from the page as read.
             [$result] = Orboni_ET_Orders::sync($order_id, $current);
-            if (! in_array($result, ['applied', 'duplicate', 'gone'], true)) {
+            if (! in_array($result, ['applied', 'duplicate', 'gone', 'busy'], true)) {
                 return 'checking';
             }
+            wp_cache_delete($order_id, 'post_meta');
             if (Orboni_ET_Orders::status($order_id) === Orboni_ET_Orders::COMPLETED) {
                 // Paid already: a new order of the cart is the buyer's to make.
                 return '';
             }
 
-            return Orboni_ET_Orders::refused($order_id) ? 'sold_out' : ($payment === 'held' ? 'held' : (Orboni_ET_Orders::paid_short($order_id) ? 'settle' : 'moving'));
+            return Orboni_ET_Orders::refused($order_id) ? 'sold_out' : Orboni_ET_Checkout::arrived($order_id, $session);
         }
         if ($payment === 'partially_paid') {
             return 'part_paid';
@@ -415,19 +427,21 @@ class Orboni_ET_Endpoint
     /**
      * An earlier crypto order of the buyer's, with nothing paid, replaced by
      * a new one for other tickets: its pages that can still be paid are
-     * closed, and the tickets it holds given back. Not when a page of it
-     * turns out to have money on its way, or cannot be read just now: that
-     * is said instead, and the new checkout refused.
+     * closed, and the tickets it holds given back. The buyer's own giving
+     * up: a page with a coin chosen on it is left open, and closed an hour
+     * after its end. Not when a page of it turns out to have money on its
+     * way, or cannot be read just now: that is said instead, and the new
+     * checkout refused.
      *
      * @return string '' when it was replaced; otherwise the refusal's code
      */
     private static function replace($order_id)
     {
-        $found = Orboni_ET_Orders::close_pages($order_id, true);
+        $found = Orboni_ET_Orders::close_pages($order_id, true, true);
         if ($found !== '') {
             return $found;
         }
-        Orboni_ET_Orders::note($order_id, __('The buyer checked out again with other tickets or details, which makes a new order: this order\'s payment pages with nothing paid on them are closed, and its tickets given back.', 'orboni-for-event-tickets'));
+        Orboni_ET_Orders::note($order_id, __('The buyer checked out again with other tickets or details, which makes a new order: this order\'s payment pages nobody is paying are closed (one with a coin chosen on it an hour after its end), and its tickets given back.', 'orboni-for-event-tickets'));
         if (Orboni_ET_Orders::status($order_id) === Orboni_ET_Orders::PENDING && Orboni_ET_Orders::took_stock($order_id)) {
             Orboni_ET_Orders::transition($order_id, 'not-completed');
         }

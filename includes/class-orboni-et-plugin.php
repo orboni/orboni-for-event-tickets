@@ -39,7 +39,7 @@ class Orboni_ET_Plugin
     /**
      * What the checkout's notice says for the order in this request.
      *
-     * @var array{order: int, what: string, message: string}|null
+     * @var array{order: int, what: string, message: string, link: string}|null
      */
     private static $show = null;
 
@@ -167,11 +167,14 @@ class Orboni_ET_Plugin
      * its way or held → the success page; still open → the same payment
      * page; ran out, left, or Orboni has no such page → the checkout, with
      * the link to pay again. By the page's back link that page, and no
-     * other, is closed while it is open with nothing paid on it. Never a
-     * page money is on its way to (its "Cancel and go back" shows while a
-     * payment confirms), nor one that ran out (its "Back to the store",
-     * while a transfer sent at its last second may still come): closed,
-     * that payment would be held for review.
+     * other, is closed while nobody may be paying it (open, nothing paid,
+     * within its time, no coin chosen). Never a page money is on its way to
+     * (its "Cancel and go back" shows while a payment confirms), nor one that
+     * ran out (its "Back to the store", while a transfer sent at its last
+     * second may still come): closed, that payment would be held for review.
+     * Nor one with a coin chosen on it (the buyer may have sent from an
+     * exchange): left open, said once in a note, and the buyer told so, with
+     * the way back to it.
      */
     public static function on_return()
     {
@@ -213,8 +216,24 @@ class Orboni_ET_Plugin
         if ($id !== '' && $secret !== '' && (self::open($order_id) || Orboni_ET_Orders::unfinished($order_id))) {
             $api = new Orboni_ET_Api($secret);
             [$result, $session] = Orboni_ET_Orders::sync($order_id, $id);
-            if ($action === 'cancel' && $result === 'applied' && Orboni_ET_Orders::belongs($order_id, $session) && ($session['status'] ?? '') === 'open' && ($session['payment_status'] ?? '') === 'unpaid') {
-                // Left with nothing paid on it: closed, so nothing arrives on it later.
+            if ($action === 'cancel' && $result === 'applied' && Orboni_ET_Orders::picking($order_id, $session)) {
+                // An address was shown: the buyer may have sent to it from an exchange. Left open, its tickets
+                // held; said once.
+                if (Orboni_ET_Orders::spare($order_id, $id)) {
+                    Orboni_ET_Orders::note($order_id, Orboni_ET_Orders::gave_up($order_id)
+                        ? sprintf(
+                            /* translators: %s: Orboni checkout session id */
+                            __('The buyer went back from the Orboni payment page %s after choosing a coin on it, so it was left open: they may have sent the payment from an exchange. This order was given up, so a payment that arrives on it does not complete it unless the order is paid again from its "Pay with crypto" link.', 'orboni-for-event-tickets'),
+                            $id
+                        )
+                        : sprintf(
+                            /* translators: %s: Orboni checkout session id */
+                            __('The buyer went back from the Orboni payment page %s after choosing a coin on it, so it was left open, with its tickets held: they may have sent the payment from an exchange. A payment that arrives on it still pays this order.', 'orboni-for-event-tickets'),
+                            $id
+                        ));
+                }
+            } elseif ($action === 'cancel' && $result === 'applied' && Orboni_ET_Orders::untouched($order_id, $session)) {
+                // Nobody may be paying it: closed, so nothing arrives on it later.
                 $closed = $api->expire_session($id);
                 if (is_wp_error($closed)) {
                     Orboni_ET_Log::error(sprintf('Order %d: the buyer went back, but session %s could not be closed: %s', $order_id, $id, $closed->get_error_message()));
@@ -233,8 +252,10 @@ class Orboni_ET_Plugin
                 $read = $api->get_session($id);
                 $result = is_wp_error($read) && Orboni_ET_Checkout::not_found($read) ? 'gone' : $result;
                 $session = is_wp_error($read) ? null : $read;
-                if (is_array($session) && Orboni_ET_Checkout::paid_short($session) && ! Orboni_ET_Orders::refused($order_id) && Orboni_ET_Orders::status($order_id) !== Orboni_ET_Orders::COMPLETED) {
-                    // Paid, and being recorded now: on its way, as far as the buyer is concerned.
+                if (is_array($session) && Orboni_ET_Checkout::paid_short($session) && ! Orboni_ET_Orders::refused($order_id) && Orboni_ET_Orders::status($order_id) !== Orboni_ET_Orders::COMPLETED
+                    && Orboni_ET_Checkout::arrived($order_id, $session) === 'moving') {
+                    // Paid in full for what the order costs, and being recorded now: on its way, as far as the buyer
+                    // is concerned. One that does not cover it is told so below.
                     self::to_success($order_id);
                 }
             }
@@ -245,6 +266,12 @@ class Orboni_ET_Plugin
         }
         if (Orboni_ET_Orders::refused($order_id)) {
             self::show($order_id, 'sold_out');
+
+            return;
+        }
+        // Money on a page of an order its buyer gave up (checked out again, paid another way): never completed by it.
+        if (Orboni_ET_Orders::gave_up($order_id) && ((is_array($session) && Orboni_ET_Checkout::money_moving($session)) || Orboni_ET_Orders::on_its_way($order_id))) {
+            self::show($order_id, 'given_up');
 
             return;
         }
@@ -269,8 +296,22 @@ class Orboni_ET_Plugin
             self::to_success($order_id);
         }
         // Still open: the page they came from, never another.
-        if ($action === 'return' && Orboni_ET_Checkout::reusable($session) && $session['id'] === $id) {
+        if ($action === 'return' && Orboni_ET_Checkout::reusable($session) && $session['id'] === $id && ! Orboni_ET_Orders::gave_up($order_id)) {
             Orboni_ET_Checkout::redirect_to($session['url']);
+        }
+        // A coin chosen on the page they left: open still, its tickets held, and said so, with the way back to it.
+        // Left open by this back link, found so while another request holds the order, or come back to with too
+        // little time left to be sent on to it.
+        if (Orboni_ET_Orders::picking($order_id, $session) && $session['id'] === $id) {
+            self::show($order_id, Orboni_ET_Orders::gave_up($order_id) ? 'left_given_up' : 'left_open', '', self::back_to($order_id, $session));
+
+            return;
+        }
+        // Gone back from a page that is still open (another request holds the order, or Orboni did not close it).
+        if ($action === 'cancel' && is_array($session) && ($session['status'] ?? '') === 'open') {
+            self::show($order_id, 'left');
+
+            return;
         }
         // Orboni could not be read: nothing is said to be paid or not. It has no such page
         // (`gone`): nothing can be paid on it, and the buyer is told as of a page that ran out.
@@ -281,6 +322,23 @@ class Orboni_ET_Plugin
         }
 
         self::show($order_id, $action === 'cancel' ? 'cancelled' : 'expired');
+    }
+
+    /**
+     * The way back to a page left open for the coin chosen on it: the
+     * order's "Pay with crypto" link, which opens it again, when it is the
+     * order's current page; the page itself when it is an older one.
+     *
+     * @param  array<string, mixed>  $session
+     */
+    private static function back_to($order_id, array $session)
+    {
+        // A given-up order is paid again only through its link, which takes it up within the limits and the stock.
+        if (! Orboni_ET_Orders::gave_up($order_id) && $session['id'] !== Orboni_ET_Orders::meta($order_id, Orboni_ET_Orders::META_SESSION) && is_string($session['url'] ?? null)) {
+            return $session['url'];
+        }
+
+        return self::return_url($order_id, 'pay');
     }
 
     /**
@@ -330,9 +388,9 @@ class Orboni_ET_Plugin
     }
 
     /** What the checkout's notice says for the order in this request. */
-    private static function show($order_id, $what, $message = '')
+    private static function show($order_id, $what, $message = '', $link = '')
     {
-        self::$show = ['order' => (int) $order_id, 'what' => (string) $what, 'message' => (string) $message];
+        self::$show = ['order' => (int) $order_id, 'what' => (string) $what, 'message' => (string) $message, 'link' => (string) $link];
     }
 
     /**
@@ -360,12 +418,16 @@ class Orboni_ET_Plugin
             'cancelled' => __('You left the payment page before paying, and it is closed. Pay with crypto again below, or choose another way to pay.', 'orboni-for-event-tickets'),
             'expired' => __('The payment page closed before a payment arrived. Pay with crypto again below, or choose another way to pay.', 'orboni-for-event-tickets'),
             'checking_return' => __('Your payment could not be checked just now. If you paid, your order is confirmed by itself once the payment is; you can close this page.', 'orboni-for-event-tickets'),
+            'left_open' => __('The payment page was left open, since a coin was chosen on it, and your tickets are held while it is: a payment sent to it still pays this order. To go back to it, use the link below.', 'orboni-for-event-tickets'),
+            'left' => __('You left the payment page before paying. Pay with crypto again below, or choose another way to pay.', 'orboni-for-event-tickets'),
+            'left_given_up' => __('The payment page was left open, since a coin was chosen on it, but this order was replaced or paid for another way: a payment sent to that page does not confirm it. To pay this order again, use the link below.', 'orboni-for-event-tickets'),
         ];
         $text = self::$show['message'] !== '' ? self::$show['message'] : ($texts[$what] ?? Orboni_ET_Checkout::refusal($what));
 
         $content = '<p>'.esc_html($text).'</p>';
-        if (in_array($what, ['cancelled', 'expired', 'unavailable'], true) && self::open($order_id) && ! Orboni_ET_Orders::on_its_way($order_id) && ! Orboni_ET_Orders::part_paid_closed($order_id)) {
-            $content .= '<p><a class="tribe-common-c-btn-link orboni-et-pay" href="'.esc_url(self::return_url($order_id, 'pay')).'">'.esc_html(sprintf(
+        if (in_array($what, ['cancelled', 'expired', 'unavailable', 'left_open', 'left', 'left_given_up'], true) && self::open($order_id) && ! Orboni_ET_Orders::on_its_way($order_id) && ! Orboni_ET_Orders::part_paid_closed($order_id)) {
+            $link = self::$show['link'] !== '' ? self::$show['link'] : self::return_url($order_id, 'pay');
+            $content .= '<p><a class="tribe-common-c-btn-link orboni-et-pay" href="'.esc_url($link).'">'.esc_html(sprintf(
                 /* translators: %d: order number */
                 __('Pay with crypto (order #%d)', 'orboni-for-event-tickets'),
                 $order_id
@@ -394,7 +456,7 @@ class Orboni_ET_Plugin
         }
         $order = tribe(Order::class)->get_from_gateway_order_id($gateway_order_id);
         $order_id = is_object($order) ? (int) $order->ID : 0;
-        if ($order_id <= 0 || ! Orboni_ET_Orders::ours($order_id) || Orboni_ET_Orders::status($order_id) === Orboni_ET_Orders::COMPLETED || ! self::open($order_id)) {
+        if ($order_id <= 0 || ! Orboni_ET_Orders::ours($order_id) || Orboni_ET_Orders::status($order_id) === Orboni_ET_Orders::COMPLETED || ! self::open($order_id) || Orboni_ET_Orders::gave_up($order_id)) {
             return;
         }
         $text = Orboni_ET_Orders::held($order_id) ? Orboni_ET_Checkout::refusal('held') : (Orboni_ET_Orders::on_its_way($order_id) || Orboni_ET_Orders::unfinished($order_id) ? self::on_its_way() : '');

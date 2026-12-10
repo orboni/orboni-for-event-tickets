@@ -89,16 +89,20 @@ class Orboni_ET_Checkout
             if (Orboni_ET_Orders::refused($order_id)) {
                 return self::refused('sold_out');
             }
-            if (Orboni_ET_Orders::paid_short($order_id) || (is_array($session) && self::paid_short($session))) {
-                return self::refused('settle');
+            if (Orboni_ET_Orders::gave_up($order_id)) {
+                return self::refused('given_up');
             }
 
-            return self::refused(Orboni_ET_Orders::held($order_id) || (is_array($session) && ($session['payment_status'] ?? '') === 'held') ? 'held' : 'moving');
+            // A page paid in full and not recorded yet (the webhook has the order, or a step of it failed) is
+            // money on its way when it covers the order, and short when it does not.
+            return self::refused(self::arrived($order_id, is_array($session) ? $session : null));
         }
 
         // A new page: within what one visitor may hold open, and, with "Stock Handling" at
         // Completed (nothing held while the page is open), only while the tickets are there.
-        if (! self::reuses($order_id, $session, $amount.strtolower($currency))) {
+        // A page opened again for an order whose tickets were given back takes them again: counted and checked too.
+        if ((! self::reuses($order_id, $session, $amount.strtolower($currency)) && ! self::reopens($order_id, $session, $amount.strtolower($currency)))
+            || Orboni_ET_Orders::status($order_id) === Orboni_ET_Orders::NOT_COMPLETED) {
             $limits = Orboni_ET_Endpoint::limits();
             if (Orboni_ET_Endpoint::open_orders(Orboni_ET_Endpoint::visitor(), $order_id) >= $limits['open']) {
                 return self::refused('open_limit');
@@ -126,8 +130,55 @@ class Orboni_ET_Checkout
             // No page: the tickets just taken go back.
             Orboni_ET_Orders::transition($order_id, 'not-completed');
         }
+        if (is_string($url)) {
+            // The buyer pays it again: the pages an earlier giving up left open are this order's again.
+            Orboni_ET_Orders::taken_up($order_id);
+        }
 
         return $url;
+    }
+
+    /**
+     * What to tell the buyer of money on the order's page that has not paid
+     * it (yet), as read just now: `given_up` for an order given up (no
+     * payment confirms it); `moving` for a page paid in full that
+     * covers what the order costs and is still being recorded, whatever
+     * another page paid short; `settle` for a page paid in full that does
+     * not cover it (its own record says so, or, while another request
+     * records it, the page as read), `held` for money held
+     * for the site's review, `moving` for anything else on its way (a page
+     * that covers it and is still being recorded, by another request that
+     * holds the order or after a step that failed, included).
+     *
+     * @param  array<string, mixed>|null  $session
+     */
+    public static function arrived($order_id, $session)
+    {
+        // Given up: no payment confirms it, however much it covers.
+        if (Orboni_ET_Orders::gave_up($order_id)) {
+            return 'given_up';
+        }
+        // The page just read covers the order and is being recorded: on its way, whatever another page paid short.
+        if (is_array($session) && self::paid_short($session) && Orboni_ET_Orders::covered($order_id, $session) && ! Orboni_ET_Orders::paid_short_by($order_id, (string) ($session['id'] ?? ''))) {
+            return 'moving';
+        }
+        if (Orboni_ET_Orders::paid_short($order_id) || (is_array($session) && self::paid_short($session))) {
+            return 'settle';
+        }
+
+        return Orboni_ET_Orders::held($order_id) || (is_array($session) && ($session['payment_status'] ?? '') === 'held') ? 'held' : 'moving';
+    }
+
+    /**
+     * The order's current page, a coin chosen on it, for the same amount:
+     * the buyer may be paying it, so it is opened again whatever time it has
+     * left; a second page beside it would take a payment of its own.
+     *
+     * @param  mixed  $session
+     */
+    private static function reopens($order_id, $session, $priced)
+    {
+        return Orboni_ET_Orders::picking($order_id, $session) && is_string($session['url'] ?? null) && Orboni_ET_Orders::meta($order_id, Orboni_ET_Orders::META_AMOUNT) === $priced;
     }
 
     /**
@@ -245,6 +296,11 @@ class Orboni_ET_Checkout
         // unless it has run out or is about to (REUSE_MIN_SECONDS).
         if (self::reuses($order_id, $current, $priced)) {
             Orboni_ET_Log::info(sprintf('Order %d: session %s reused.', $order_id, $current['id']));
+
+            return $current['url'];
+        }
+        if (self::reopens($order_id, $current, $priced)) {
+            Orboni_ET_Log::info(sprintf('Order %d: session %s, with a coin chosen on it, opened again.', $order_id, $current['id']));
 
             return $current['url'];
         }
@@ -482,6 +538,9 @@ class Orboni_ET_Checkout
 
             case 'settle':
                 return __('Your payment arrived, but it does not cover what this order costs. Please contact us about it before paying again: what you sent is not lost.', 'orboni-for-event-tickets');
+
+            case 'given_up':
+                return __('Your payment arrived for an order you had replaced, or paid for another way, so it does not confirm that order. Please contact us about it before paying again: what you sent is not lost.', 'orboni-for-event-tickets');
 
             case 'sold_out':
                 return __('Your payment went through, but the tickets you selected are no longer available. Do not pay again: contact the site for a refund.', 'orboni-for-event-tickets');
